@@ -1,0 +1,55 @@
+name: Mantener activos Supabase y los workflows
+
+# Corre todos los días a las 13:00 UTC. También se puede lanzar a mano
+# desde la pestaña "Actions" del repo con "Run workflow".
+on:
+  schedule:
+    - cron: '0 13 * * *'
+  workflow_dispatch: {}
+
+# Necesario para el commit mensual en este mismo repo.
+permissions:
+  contents: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ping de actividad a Supabase (evita la pausa por inactividad)
+        # La misma consulta del respaldo semanal: por RLS devuelve una lista
+        # vacía, pero sí toca la base. Si falla, no bloquea el commit mensual.
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          # Llave pública (publishable): es la misma que ya usa la app.
+          SUPABASE_KEY: sb_publishable_q8oHQ5NJE6x0SrIysJVbSA_OuYX41vY
+        run: |
+          curl -s --max-time 30 -o /dev/null -w "Supabase API respondió: %{http_code}\n" \
+            "https://jxhotwoeaozlqtujwodz.supabase.co/rest/v1/app_config?select=*&limit=1" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}"
+
+      - name: Clonar este repositorio
+        uses: actions/checkout@v4
+
+      - name: Commit mensual (evita que GitHub desactive los workflows)
+        # GitHub desactiva los workflows programados de repos públicos tras
+        # 60 días sin actividad. Se hace un commit solo si el último
+        # registrado es de un mes anterior; así, si un día falla, se
+        # reintenta al día siguiente.
+        run: |
+          set -e
+          ARCHIVO=".github/last-keepalive.txt"
+          HOY=$(date -u +"%Y-%m-%d")
+          ULTIMO=$(cat "$ARCHIVO" 2>/dev/null || true)
+          if [ "${ULTIMO%-*}" = "${HOY%-*}" ]; then
+            echo "Ya hubo commit este mes (${ULTIMO}); nada que hacer."
+            exit 0
+          fi
+          echo "$HOY" > "$ARCHIVO"
+          git config user.name "claumedvet-keepalive-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add "$ARCHIVO"
+          git commit -m "Keepalive mensual ${HOY}"
+          git push

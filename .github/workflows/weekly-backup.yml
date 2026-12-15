@@ -18,55 +18,59 @@ jobs:
       image: postgres:17
 
     steps:
-      - name: Generar el respaldo (pg_dump, con reintentos)
-        env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        # Si la base no está disponible justo en ese momento (por ejemplo,
-        # un reinicio breve de Supabase), reintenta hasta 3 veces esperando
-        # 2 minutos entre cada intento, en vez de fallar al primer error.
-        run: |
-          mkdir -p dump
-          STAMP=$(date -u +"%Y-%m-%d")
-          FILE="dump/claumedvet-${STAMP}.sql"
-          OK=0
-          for INTENTO in 1 2 3; do
-            echo "Intento ${INTENTO} de 3..."
-            if pg_dump "$SUPABASE_DB_URL" --no-owner --no-privileges --file="$FILE"; then
-              OK=1
-              break
-            fi
-            if [ "$INTENTO" -lt 3 ]; then
-              echo "pg_dump falló; reintentando en 2 minutos..."
-              sleep 120
-            fi
-          done
-          if [ "$OK" -ne 1 ]; then
-            echo "pg_dump falló en los 3 intentos."
-            exit 1
-          fi
-          gzip "$FILE"
-          echo "STAMP=${STAMP}" >> "$GITHUB_ENV"
-
       - name: Instalar git y curl (no vienen incluidos en la imagen de Postgres)
         run: apt-get update && apt-get install -y git curl
 
-      - name: Ping de actividad a la API de Supabase (evita la pausa por inactividad)
-        # El pg_dump de arriba se conecta directo a Postgres vía el Session
-        # pooler, y esa conexión NO queda registrada como "actividad" para
-        # el sistema de auto-pausa de Supabase (solo cuenta el tráfico que
-        # pasa por su API REST/Auth/Storage). Este paso hace un llamado
-        # liviano a la API — sin tocar ninguna tabla, así que no choca con
-        # las políticas RLS — para que el proyecto nunca acumule 7 días
-        # sin actividad y se pause solo.
+      - name: Ping de actividad a Supabase (evita la pausa por inactividad)
+        # La conexión directa de pg_dump NO cuenta como "actividad" para la
+        # auto-pausa de Supabase; el tráfico de la API sí. Este paso hace
+        # una consulta real y liviana a app_config: por RLS devuelve una
+        # lista vacía, pero sí toca la base. Va antes del pg_dump.
         # Límite de tiempo y continue-on-error: si Supabase no responde,
         # el ping se abandona a los 30 segundos y NO bloquea ni hace fallar
         # el respaldo.
         timeout-minutes: 2
         continue-on-error: true
+        env:
+          # Llave pública (publishable): es la misma que ya usa la app.
+          SUPABASE_KEY: sb_publishable_q8oHQ5NJE6x0SrIysJVbSA_OuYX41vY
         run: |
           curl -s --max-time 30 -o /dev/null -w "Supabase API respondió: %{http_code}\n" \
-            "https://jxhotwoeaozlqtujwodz.supabase.co/rest/v1/" \
-            -H "apikey: sb_publishable_q8oHQ5NJE6x0SrIysJVbSA_OuYX41vY"
+            "https://jxhotwoeaozlqtujwodz.supabase.co/rest/v1/app_config?select=*&limit=1" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}"
+
+      - name: Esperar 60 segundos antes del respaldo
+        run: sleep 60
+
+      - name: Generar el respaldo (pg_dump, con reintentos)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        # Si la base no está disponible justo en ese momento (por ejemplo,
+        # un reinicio breve de Supabase), hace hasta 5 intentos esperando
+        # 5 minutos entre cada intento, en vez de fallar al primer error.
+        run: |
+          mkdir -p dump
+          STAMP=$(date -u +"%Y-%m-%d")
+          FILE="dump/claumedvet-${STAMP}.sql"
+          OK=0
+          for INTENTO in 1 2 3 4 5; do
+            echo "Intento ${INTENTO} de 5..."
+            if pg_dump "$SUPABASE_DB_URL" --no-owner --no-privileges --file="$FILE"; then
+              OK=1
+              break
+            fi
+            if [ "$INTENTO" -lt 5 ]; then
+              echo "pg_dump falló; reintentando en 5 minutos..."
+              sleep 300
+            fi
+          done
+          if [ "$OK" -ne 1 ]; then
+            echo "pg_dump falló en los 5 intentos."
+            exit 1
+          fi
+          gzip "$FILE"
+          echo "STAMP=${STAMP}" >> "$GITHUB_ENV"
 
       - name: Clonar el repositorio privado de respaldos
         env:
