@@ -106,4 +106,5 @@ Constanza usa la app instalada en el iPhone ("Agregar a pantalla de inicio") y l
 
 - El token `BACKUP_REPO_TOKEN` vence en una fecha que no quedó registrada. Si el respaldo empieza a fallar por autenticación en git, revisar eso primero.
 - Verificar que la corrida del lunes 19-oct-2026 salga verde, porque `ubuntu-latest` migra a Ubuntu 26 ese día.
-- GitHub desactiva los workflows programados de repos públicos tras 60 días sin commits. Lo cubre el commit mensual de `keepalive.yml`; falta confirmar que la primera corrida salga bien.
+- Verificar que el respaldo automático del lunes 21-dic-2026 salga verde. Los automáticos del 8 y del 15 de diciembre fallaron (motivo exacto sin revisar); la versión nueva del workflow se probó a mano el 15-dic-2026 y salió bien.
+- GitHub desactiva los workflows programados de repos públicos tras 60 días sin commits. Lo cubre el commit mensual de `keepalive.yml` (primera corrida confirmada el 15-dic-2026).
