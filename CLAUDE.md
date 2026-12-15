@@ -26,6 +26,7 @@ App web para gestionar la práctica veterinaria a domicilio de Constanza en Curi
 - `service-worker.js`, `manifest.json`, `icon-192.png`, `icon-512.png`: archivos de la PWA (app instalable en el iPhone).
 - `openspec/`: propuestas de cambios (OpenSpec). Los specs vigentes están en `openspec/specs/` y los cambios terminados en `openspec/changes/archive/`.
 - `.github/workflows/weekly-backup.yml`: respaldo semanal automático de la base de datos.
+- `.github/workflows/keepalive.yml`: ping diario a Supabase y commit mensual, para que no se desactiven ni el proyecto ni los workflows.
 - `supabase_fix_rls_v2.sql` y `supabase_fix_storage_rls.sql`: las políticas de seguridad vigentes.
 - `supabase_fix_rls.sql`: solo registro histórico del estado anterior, que era inseguro. **No volver a correrlo.**
 
@@ -74,12 +75,18 @@ Constanza usa la app instalada en el iPhone ("Agregar a pantalla de inicio") y l
 - **Cuándo corre:** cron `0 12 * * 1` (lunes 08:00 en Chile continental) y también a mano con `workflow_dispatch`.
 - **Dónde corre:** dentro del contenedor `postgres:17`, para que la versión de `pg_dump` coincida con la de Supabase.
 - **Pasos:**
-  1. `pg_dump`, con 3 intentos y 2 minutos de espera entre cada uno.
-  2. Instala `git` y `curl`.
-  3. Hace un ping a `/rest/v1/` para evitar que Supabase pause el proyecto por inactividad. Tiene `--max-time 30`, `timeout-minutes: 2` y `continue-on-error`.
+  1. Instala `git` y `curl` (va primero porque el ping usa `curl`).
+  2. Hace un ping a Supabase: consulta `app_config` con `limit=1` y la publishable key. Por RLS devuelve una lista vacía, pero sí toca la base. Tiene `--max-time 30`, `timeout-minutes: 2` y `continue-on-error`.
+  3. Espera 60 segundos y corre `pg_dump`, con 5 intentos y 5 minutos de espera entre cada uno.
   4. Hace commit y push del `.sql.gz` al repo privado `claumedvet-backups`.
 - **Secrets:** `SUPABASE_DB_URL` (Session pooler), `BACKUP_REPO_TOKEN` y `BACKUP_REPO`.
 - Si en algún momento se sube la versión mayor de Postgres en Supabase, hay que cambiar también la imagen `postgres:17` del workflow.
+
+## Keepalive (GitHub Actions)
+
+- **Cuándo corre:** cron `0 13 * * *` (todos los días a las 13:00 UTC) y también a mano con `workflow_dispatch`.
+- **Ping:** la misma consulta a `app_config` del respaldo semanal. Si falla, la corrida igual sale verde; para confirmar que funcionó, buscar `Supabase API respondió: 200` en ese paso.
+- **Commit mensual:** si `.github/last-keepalive.txt` no tiene fecha del mes en curso, la actualiza y hace commit y push a `main` (por eso usa `permissions: contents: write`). Antes de trabajar en local, hacer `git pull`.
 
 ## Problemas conocidos y cómo se resolvieron
 
@@ -93,10 +100,10 @@ Constanza usa la app instalada en el iPhone ("Agregar a pantalla de inicio") y l
 - **El iPhone sigue mostrando la versión antigua:** hay que abrir la app con internet, cerrarla por completo y volver a abrirla (una vez para el service worker y otra para la página), y después revisar el `build`. Si no se actualiza, borrar el ícono y volver a "Agregar a pantalla de inicio" desde Safari. No se pierden datos, porque están en la nube.
 - **Eventos `online`/`offline` en el iPhone:** en la PWA instalada no siempre llegan. Cualquier lógica de reconexión tiene que tener también un intervalo, como `checkReconnect()`.
 - **Chrome headless en Windows con el perfil en una ruta larga** (por ejemplo, el scratchpad): `caches.open()` falla con "Unexpected internal error". Usar un `userDataDir` corto, como `C:/Users/HP/AppData/Local/Temp/cmvt-*`.
-- **Pausa del plan Free de Supabase:** el proyecto se pausa tras unos 7 días sin actividad en la API. `pg_dump` no cuenta como actividad; por eso existe el ping.
+- **Pausa del plan Free de Supabase:** el proyecto se pausa tras unos 7 días sin actividad en la API. `pg_dump` no cuenta como actividad; por eso existe el ping, que corre a diario en `keepalive.yml` y también antes de cada respaldo.
 
 ## Pendientes conocidos
 
 - El token `BACKUP_REPO_TOKEN` vence en una fecha que no quedó registrada. Si el respaldo empieza a fallar por autenticación en git, revisar eso primero.
 - Verificar que la corrida del lunes 19-oct-2026 salga verde, porque `ubuntu-latest` migra a Ubuntu 26 ese día.
-- GitHub desactiva los workflows programados de repos públicos tras 60 días sin commits.
+- GitHub desactiva los workflows programados de repos públicos tras 60 días sin commits. Lo cubre el commit mensual de `keepalive.yml`; falta confirmar que la primera corrida salga bien.
