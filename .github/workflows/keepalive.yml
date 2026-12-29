@@ -1,10 +1,10 @@
 name: Mantener activos Supabase y los workflows
 
-# Corre todos los días a las 13:00 UTC. También se puede lanzar a mano
+# Corre tres veces al día (03:17, 13:17 y 19:17 UTC). También se puede lanzar a mano
 # desde la pestaña "Actions" del repo con "Run workflow".
 on:
   schedule:
-    - cron: '0 13 * * *'
+    - cron: '17 3,13,19 * * *'
   workflow_dispatch: {}
 
 # Necesario para el commit mensual en este mismo repo.
@@ -17,18 +17,29 @@ jobs:
 
     steps:
       - name: Ping de actividad a Supabase (evita la pausa por inactividad)
-        # La misma consulta del respaldo semanal: por RLS devuelve una lista
-        # vacía, pero sí toca la base. Si falla, no bloquea el commit mensual.
-        timeout-minutes: 2
+        # Supabase pide "unas pocas" consultas a la base cada día: con una sola
+        # igual llegó el aviso de pausa del 29-dic-2026. Se consultan las 4 tablas; por
+        # RLS devuelven listas vacías, pero sí tocan la base.
+        # Si falla, no bloquea el commit mensual, pero el último paso deja
+        # la corrida en rojo para que GitHub avise por correo.
+        id: ping
+        timeout-minutes: 5
         continue-on-error: true
         env:
           # Llave pública (publishable): es la misma que ya usa la app.
           SUPABASE_KEY: sb_publishable_q8oHQ5NJE6x0SrIysJVbSA_OuYX41vY
         run: |
-          curl -s --max-time 30 -o /dev/null -w "Supabase API respondió: %{http_code}\n" \
-            "https://jxhotwoeaozlqtujwodz.supabase.co/rest/v1/app_config?select=*&limit=1" \
-            -H "apikey: ${SUPABASE_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_KEY}"
+          FALLAS=0
+          for TABLA in app_config patients appointments invoices; do
+            CODIGO=$(curl -s --max-time 30 -o /dev/null -w "%{http_code}" \
+              "https://jxhotwoeaozlqtujwodz.supabase.co/rest/v1/${TABLA}?select=*&limit=1" \
+              -H "apikey: ${SUPABASE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_KEY}") || true
+            echo "${TABLA}: ${CODIGO}"
+            [ "$CODIGO" = "200" ] || FALLAS=$((FALLAS + 1))
+            sleep 5
+          done
+          [ "$FALLAS" -eq 0 ]
 
       - name: Clonar este repositorio
         uses: actions/checkout@v4
@@ -53,3 +64,9 @@ jobs:
           git add "$ARCHIVO"
           git commit -m "Keepalive mensual ${HOY}"
           git push
+
+      - name: Avisar si el ping falló
+        if: ${{ always() && steps.ping.outcome != 'success' }}
+        run: |
+          echo "El ping a Supabase falló: revisa los códigos en el paso anterior."
+          exit 1
